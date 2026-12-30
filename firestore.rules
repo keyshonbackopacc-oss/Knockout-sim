@@ -1,0 +1,184 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Bootstrapped creator/admin verified by token email + email_verified (never spoofable)
+    function isCreatorAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email == 'lucaskazex@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidFighterId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 32 && id in [
+        'marcus_cole',
+        'viktor_petrov',
+        'mateo_morales',
+        'devon_brooks',
+        'kofi_adebayo',
+        'lorenzo_vance'
+      ];
+    }
+
+    function isValidFighterList(listVal) {
+      return listVal is list
+        && listVal.size() >= 1
+        && listVal.size() <= 6
+        && listVal[0] is string
+        && listVal.hasOnly([
+          'marcus_cole',
+          'viktor_petrov',
+          'mateo_morales',
+          'devon_brooks',
+          'kofi_adebayo',
+          'lorenzo_vance'
+        ]);
+    }
+
+    function isValidUserProfile(data, ownerUid) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'currency', 'unlockedFighters',
+          'selectedFighterId', 'wins', 'losses', 'kos', 'matchesPlayed',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'currency', 'unlockedFighters',
+          'selectedFighterId', 'wins', 'losses', 'kos', 'matchesPlayed',
+          'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid.size() <= 128 && data.uid == ownerUid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 48
+        && data.currency is number && data.currency >= 0 && data.currency <= 999999999
+        && isValidFighterList(data.unlockedFighters)
+        && isValidFighterId(data.selectedFighterId)
+        && data.wins is number && data.wins >= 0 && data.wins <= 100000
+        && data.losses is number && data.losses >= 0 && data.losses <= 100000
+        && data.kos is number && data.kos >= 0 && data.kos <= 100000
+        && data.matchesPlayed is number && data.matchesPlayed >= 0 && data.matchesPlayed <= 200000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMatchRecord(data) {
+      return data.keys().hasAll([
+          'ownerId', 'mode', 'difficulty', 'opponentName',
+          'playerFighterId', 'result', 'method', 'purseEarned',
+          'rounds', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'mode', 'difficulty', 'opponentName',
+          'playerFighterId', 'result', 'method', 'purseEarned',
+          'rounds', 'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId == request.auth.uid
+        && data.mode is string && data.mode in ['offline', 'online']
+        && data.difficulty is string && data.difficulty in ['rookie', 'contender', 'champion', 'legend', 'live']
+        && data.opponentName is string && data.opponentName.size() >= 1 && data.opponentName.size() <= 48
+        && isValidFighterId(data.playerFighterId)
+        && data.result is string && data.result in ['win', 'loss', 'draw']
+        && data.method is string && data.method in ['KO', 'TKO', 'DEC', 'FORFEIT']
+        && data.purseEarned is number && data.purseEarned >= 0 && data.purseEarned <= 50000
+        && data.rounds is number && data.rounds >= 1 && data.rounds <= 12
+        && data.createdAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isCreatorAdmin());
+      allow list: if isCreatorAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isCreatorAdmin() || (
+            incoming().currency == 250
+            && incoming().unlockedFighters.size() == 1
+            && incoming().unlockedFighters[0] == 'marcus_cole'
+            && incoming().selectedFighterId == 'marcus_cole'
+            && incoming().wins == 0
+            && incoming().losses == 0
+            && incoming().kos == 0
+            && incoming().matchesPlayed == 0
+          )
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isCreatorAdmin() || (
+            request.auth.uid == userId && (
+              // Action: Rename display name
+              (incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])) ||
+              // Action: Equip an already-unlocked fighter
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['selectedFighterId', 'updatedAt'])
+                && existing().unlockedFighters.hasAll([incoming().selectedFighterId])
+              ) ||
+              // Action: Purchase fighter with in-game currency (strictly decreases currency)
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['currency', 'unlockedFighters', 'selectedFighterId', 'updatedAt'])
+                && incoming().currency < existing().currency
+                && incoming().unlockedFighters.size() == existing().unlockedFighters.size() + 1
+                && incoming().unlockedFighters.hasAll(existing().unlockedFighters)
+              ) ||
+              // Action: Record fight outcome & bounded purse payout
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['currency', 'wins', 'losses', 'kos', 'matchesPlayed', 'updatedAt'])
+                && incoming().matchesPlayed == existing().matchesPlayed + 1
+                && incoming().wins >= existing().wins && incoming().wins <= existing().wins + 1
+                && incoming().losses >= existing().losses && incoming().losses <= existing().losses + 1
+                && incoming().kos >= existing().kos && incoming().kos <= existing().kos + 1
+                && incoming().currency >= existing().currency
+                && incoming().currency <= existing().currency + 10000
+              )
+            )
+          )
+        );
+
+      allow delete: if isCreatorAdmin() && isValidId(userId);
+    }
+
+    match /matches/{matchId} {
+      allow get: if isSignedIn() && isValidId(matchId) && (existing().ownerId == request.auth.uid || isCreatorAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isCreatorAdmin());
+
+      allow create: if isVerifiedUser()
+        && isValidId(matchId)
+        && isValidMatchRecord(incoming())
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isCreatorAdmin() && isValidId(matchId);
+    }
+  }
+}

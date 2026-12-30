@@ -1,0 +1,6 @@
+{
+  "name": "Ringside",
+  "description": "Realistic 3D first-person boxing with live online multiplayer, AI difficulty tiers, fight purse currency, unlockable fighters, and creator unlimited-purse access.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

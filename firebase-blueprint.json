@@ -1,0 +1,156 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Player career profile storing purse currency, unlocked fighter roster, active fighter, and win-loss record.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the player."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "description": "Public ring name shown in online bouts."
+        },
+        "currency": {
+          "type": "number",
+          "description": "In-game fight purse balance in USD."
+        },
+        "unlockedFighters": {
+          "type": "array",
+          "description": "Bounded list of unlocked fighter IDs (max 6)."
+        },
+        "selectedFighterId": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_]+$",
+          "description": "Currently equipped fighter ID."
+        },
+        "wins": {
+          "type": "number",
+          "description": "Total career victories."
+        },
+        "losses": {
+          "type": "number",
+          "description": "Total career defeats."
+        },
+        "kos": {
+          "type": "number",
+          "description": "Total knockout victories."
+        },
+        "matchesPlayed": {
+          "type": "number",
+          "description": "Total bouts completed."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of profile creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "currency",
+        "unlockedFighters",
+        "selectedFighterId",
+        "wins",
+        "losses",
+        "kos",
+        "matchesPlayed",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MatchRecord": {
+      "title": "MatchRecord",
+      "description": "Completed bout summary owned by the participating player.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the player who owns this bout record."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["offline", "online"],
+          "description": "Bout mode."
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["rookie", "contender", "champion", "legend", "live"],
+          "description": "AI difficulty tier or live multiplayer."
+        },
+        "opponentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "description": "Opponent fighter or player ring name."
+        },
+        "playerFighterId": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_]+$",
+          "description": "Fighter ID used by the player."
+        },
+        "result": {
+          "type": "string",
+          "enum": ["win", "loss", "draw"],
+          "description": "Final bout outcome."
+        },
+        "method": {
+          "type": "string",
+          "enum": ["KO", "TKO", "DEC", "FORFEIT"],
+          "description": "Victory or defeat method."
+        },
+        "purseEarned": {
+          "type": "number",
+          "description": "Fight purse awarded for the bout."
+        },
+        "rounds": {
+          "type": "number",
+          "description": "Number of rounds elapsed."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when bout ended."
+        }
+      },
+      "required": [
+        "ownerId",
+        "mode",
+        "difficulty",
+        "opponentName",
+        "playerFighterId",
+        "result",
+        "method",
+        "purseEarned",
+        "rounds",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private player career profile containing currency, roster, and record (no PII email stored)."
+    },
+    "/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/MatchRecord" },
+      "description": "Owner-scoped fight history log."
+    }
+  }
+}
