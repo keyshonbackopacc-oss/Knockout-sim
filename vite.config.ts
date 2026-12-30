@@ -12,7 +12,7 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        includeAssets: ['icon.svg', 'og-thumbnail.jpg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
           name: 'Ringside Boxing',
@@ -25,6 +25,15 @@ export default defineConfig(() => {
           start_url: '/',
           scope: '/',
           categories: ['games', 'sports'],
+          screenshots: [
+            {
+              src: '/og-thumbnail.jpg',
+              sizes: '1280x720',
+              type: 'image/jpeg',
+              form_factor: 'wide',
+              label: 'Ringside Boxing 3D First-Person Arena',
+            },
+          ],
           icons: [
             {
               src: '/pwa-192x192.png',
