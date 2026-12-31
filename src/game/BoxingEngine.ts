@@ -253,9 +253,9 @@ export class BoxingEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.16;
     const isMobile = /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent);
-    const maxDpr = this.isSoftwareGl ? 1 : isMobile ? 1.25 : 1.5;
+    const maxDpr = this.isSoftwareGl ? 1 : isMobile ? 1.5 : 2;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -270,8 +270,8 @@ export class BoxingEngine {
     this.scene.add(this.camera);
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
-    this.textures = createProceduralTextures(maxAniso);
-    this.arena = buildBoxingArena(this.scene, this.renderer, this.textures, this.isSoftwareGl);
+    this.textures = createProceduralTextures(maxAniso, isMobile);
+    this.arena = buildBoxingArena(this.scene, this.renderer, this.textures, this.isSoftwareGl, isMobile);
 
     this.opponentRig = createOpponentFighterRig(opts.opponentFighter, this.textures);
     this.opponentRig.root.position.set(this.ox, 0, this.oz);
@@ -280,12 +280,16 @@ export class BoxingEngine {
     this.fpGloves = createFirstPersonGloves(opts.playerFighter, this.textures);
     this.camera.add(this.fpGloves.root);
 
-    // Pre-allocated sweat/spark droplet InstancedMesh
-    const dropGeo = new THREE.SphereGeometry(0.014, 6, 5);
-    const dropMat = new THREE.MeshBasicMaterial({
-      color: 0xeef5ff,
+    // Pre-allocated glossy sweat droplet InstancedMesh catching overhead arena spotlights
+    const dropGeo = new THREE.SphereGeometry(0.013, 8, 6);
+    const dropMat = new THREE.MeshStandardMaterial({
+      color: 0xf4f9ff,
+      roughness: 0.08,
+      metalness: 0.25,
+      emissive: 0x3a4a5e,
+      emissiveIntensity: 0.35,
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.85,
     });
     this.sweatMesh = new THREE.InstancedMesh(dropGeo, dropMat, 24);
     this.sweatMesh.frustumCulled = false;
@@ -1142,11 +1146,29 @@ export class BoxingEngine {
     this.camera.lookAt(_targetVec);
     this.camera.rotation.z += this.pSlip === -1 ? 0.12 : this.pSlip === 1 ? -0.12 : 0;
 
-    // 2. First-Person Gloves kinematics
+    // Subtle cinematic FOV punch zoom for visceral impact without nausea
+    const targetFov =
+      this.specialFlash > 0.2
+        ? 60.5
+        : this.oHitRecoil > 0.65
+          ? 61.5
+          : this.pPunch
+            ? 62.6
+            : 64;
+    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 11, dt);
+      this.camera.updateProjectionMatrix();
+    }
+
+    // 2. First-Person Gloves kinematics (weighted sway + crisp knuckle turnover)
     const gBobX = Math.cos(this.elapsed * 4.4) * 0.012;
     const gBobY = Math.sin(this.elapsed * 8.8) * 0.01;
     const guardRaise = this.pGuarding ? 0.14 : 0;
     const guardClose = this.pGuarding ? 0.14 : 0;
+
+    const pFatigue = 1 - Math.max(0, Math.min(1, this.pHp / Math.max(1, this.pMaxHp)));
+    this.fpGloves.skinMat.clearcoat = 0.4 + pFatigue * 0.45;
+    this.fpGloves.skinMat.roughness = 0.56 - pFatigue * 0.2;
 
     this.fpGloves.leftArm.position.set(-0.27 + guardClose + gBobX, -0.23 + guardRaise + gBobY, -0.5);
     this.fpGloves.rightArm.position.set(0.27 - guardClose - gBobX, -0.22 + guardRaise + gBobY, -0.47);
@@ -1154,24 +1176,29 @@ export class BoxingEngine {
     this.fpGloves.rightArm.rotation.set(this.pGuarding ? 0.25 : 0, 0, this.pGuarding ? 0.22 : 0);
 
     if (this.pPunch) {
-      const ext = Math.sin((this.pPunchTimer / this.pPunchDuration) * Math.PI);
+      const pProg = Math.min(1, this.pPunchTimer / this.pPunchDuration);
+      const ext = pProg < 0.36 ? Math.sin((pProg / 0.36) * Math.PI * 0.5) : Math.cos(((pProg - 0.36) / 0.64) * Math.PI * 0.5);
       if (this.pPunch === 'jab') {
-        this.fpGloves.leftArm.position.set(-0.24 + ext * 0.2, -0.18 + ext * 0.12, -0.5 - ext * 0.62);
+        this.fpGloves.leftArm.position.set(-0.24 + ext * 0.2, -0.18 + ext * 0.12, -0.5 - ext * 0.64);
+        this.fpGloves.leftArm.rotation.z = -ext * 0.42;
       } else if (this.pPunch === 'cross') {
-        this.fpGloves.rightArm.position.set(0.25 - ext * 0.22, -0.17 + ext * 0.12, -0.47 - ext * 0.68);
+        this.fpGloves.rightArm.position.set(0.25 - ext * 0.22, -0.17 + ext * 0.12, -0.47 - ext * 0.7);
+        this.fpGloves.rightArm.rotation.z = ext * 0.48;
       } else if (this.pPunch === 'left_hook') {
         this.fpGloves.leftArm.position.set(-0.42 + ext * 0.44, -0.12 + ext * 0.08, -0.52 - ext * 0.42);
-        this.fpGloves.leftArm.rotation.y = -ext * 0.85;
+        this.fpGloves.leftArm.rotation.y = -ext * 0.88;
+        this.fpGloves.leftArm.rotation.z = -ext * 0.35;
       } else if (this.pPunch === 'right_hook') {
         this.fpGloves.rightArm.position.set(0.42 - ext * 0.44, -0.12 + ext * 0.08, -0.5 - ext * 0.44);
-        this.fpGloves.rightArm.rotation.y = ext * 0.85;
+        this.fpGloves.rightArm.rotation.y = ext * 0.88;
+        this.fpGloves.rightArm.rotation.z = ext * 0.35;
       } else if (this.pPunch === 'uppercut') {
         this.fpGloves.rightArm.position.set(0.14 - ext * 0.1, -0.34 + ext * 0.44, -0.48 - ext * 0.46);
-        this.fpGloves.rightArm.rotation.x = ext * 0.55;
+        this.fpGloves.rightArm.rotation.x = ext * 0.58;
       }
     }
 
-    // 3. Opponent 3D Rig kinematics
+    // 3. Opponent 3D Rig kinematics + breathing + sweat + live facial expressions!
     const rig = this.opponentRig;
     rig.root.position.set(this.ox, 0, this.oz);
     rig.root.rotation.y = this.oYaw;
@@ -1185,27 +1212,80 @@ export class BoxingEngine {
       dt,
     );
 
-    // Dynamic sweat sheen as bout wears on (opponent glistens more as HP drops)
+    // Dynamic sweat sheen across torso, limbs, AND face as bout intensifies
     const fatigue = 1 - Math.max(0, Math.min(1, this.oHp / Math.max(1, this.oMaxHp)));
-    rig.skinMat.clearcoat = 0.32 + fatigue * 0.48;
-    rig.skinMat.roughness = 0.44 - fatigue * 0.14;
+    const coat = 0.34 + fatigue * 0.52;
+    const skinRoughVal = 0.6 - fatigue * 0.26;
+    rig.skinMat.clearcoat = coat;
+    rig.skinMat.roughness = skinRoughVal;
+    rig.torsoSkinMat.clearcoat = coat + 0.06;
+    rig.torsoSkinMat.roughness = skinRoughVal - 0.04;
+    rig.face.faceSkinMat.clearcoat = coat + 0.04;
+    rig.face.faceSkinMat.roughness = skinRoughVal - 0.04;
+
+    // Progressive facial flush / bruising reddening as opponent absorbs damage
+    const flushMix = Math.min(1, fatigue * 0.68 + this.oHitRecoil * 0.5);
+    rig.face.faceSkinMat.color.lerpColors(rig.face.baseSkinColor, rig.face.flushColor, flushMix);
+
+    // Live chest breathing expansion (faster & deeper when fatigued!)
+    const breathPhase = Math.sin(this.elapsed * (3.2 + fatigue * 3.8));
+    const breathAmp = 0.012 + fatigue * 0.02;
+    rig.torso.scale.set(1 + breathPhase * breathAmp, 1 + breathPhase * breathAmp * 0.45, 1 + breathPhase * breathAmp * 1.15);
+
+    // LIVE FACIAL EXPRESSIONS (Exertion, Wincing on Impact, Heavy Breathing, Blinking!)
+    const face = rig.face;
+    const isAttacking = this.oPunch !== null;
+    const isHurt = this.oHitRecoil > 0.16;
+    const naturalBlink = Math.sin(this.elapsed * 1.1) > 0.992;
+
+    const targetLidY =
+      isOppDown || isHurt || naturalBlink
+        ? 0.019
+        : isAttacking
+          ? 0.024
+          : 0.028 - fatigue * 0.0025;
+    face.upperLidL.position.y = THREE.MathUtils.damp(face.upperLidL.position.y, targetLidY, 18, dt);
+    face.upperLidR.position.y = THREE.MathUtils.damp(face.upperLidR.position.y, targetLidY, 18, dt);
+
+    const browDrop = isHurt ? -0.005 : isAttacking ? -0.006 : fatigue * -0.002;
+    const browAng = isHurt ? 0.28 : isAttacking ? 0.3 : 0.14;
+    face.leftBrow.position.y = THREE.MathUtils.damp(face.leftBrow.position.y, 0.039 + browDrop, 16, dt);
+    face.rightBrow.position.y = THREE.MathUtils.damp(face.rightBrow.position.y, 0.039 + browDrop, 16, dt);
+    face.leftBrow.rotation.z = THREE.MathUtils.damp(face.leftBrow.rotation.z, Math.PI / 2 - browAng, 16, dt);
+    face.rightBrow.rotation.z = THREE.MathUtils.damp(face.rightBrow.rotation.z, Math.PI / 2 + browAng, 16, dt);
+
+    const jawOpen = isOppDown
+      ? 0.16
+      : isHurt
+        ? 0.28 * this.oHitRecoil
+        : isAttacking
+          ? 0.18
+          : fatigue * (0.06 + Math.max(0, breathPhase) * 0.09);
+    face.jawGroup.rotation.x = THREE.MathUtils.damp(face.jawGroup.rotation.x, jawOpen, 18, dt);
+    face.jawGroup.rotation.z = THREE.MathUtils.damp(
+      face.jawGroup.rotation.z,
+      isHurt ? this.oHitSide * 0.16 : 0,
+      18,
+      dt,
+    );
 
     // Special buff aura ring on opponent
     const auraMat = rig.specialAura.material as THREE.MeshBasicMaterial;
     auraMat.opacity = this.oBuffTimer > 0 ? 0.55 + Math.sin(this.elapsed * 10) * 0.18 : 0;
 
-    // Base athletic guard stance
+    // Base athletic guard stance with smooth head recoil damping
     const oGuardLift = this.oGuarding ? -0.38 : 0;
-    rig.torso.rotation.set(
-      this.oHitRecoil * -0.22,
-      Math.sin(this.elapsed * 2.2) * 0.06,
-      this.oSlip === -1 ? -0.22 : this.oSlip === 1 ? 0.22 : this.oHitRecoil * this.oHitSide * 0.24,
+    rig.torso.rotation.x = THREE.MathUtils.damp(rig.torso.rotation.x, this.oHitRecoil * -0.24, 14, dt);
+    rig.torso.rotation.y = THREE.MathUtils.damp(rig.torso.rotation.y, Math.sin(this.elapsed * 2.2) * 0.06, 12, dt);
+    rig.torso.rotation.z = THREE.MathUtils.damp(
+      rig.torso.rotation.z,
+      this.oSlip === -1 ? -0.24 : this.oSlip === 1 ? 0.24 : this.oHitRecoil * this.oHitSide * 0.25,
+      14,
+      dt,
     );
-    rig.head.rotation.set(
-      this.oHitRecoil * -0.42,
-      this.oHitRecoil * this.oHitSide * 0.48,
-      0,
-    );
+    rig.head.rotation.x = THREE.MathUtils.damp(rig.head.rotation.x, this.oHitRecoil * -0.45 + (this.oGuarding ? 0.12 : 0), 16, dt);
+    rig.head.rotation.y = THREE.MathUtils.damp(rig.head.rotation.y, this.oHitRecoil * this.oHitSide * 0.52, 16, dt);
+    rig.head.rotation.z = THREE.MathUtils.damp(rig.head.rotation.z, this.oHitRecoil * this.oHitSide * 0.18, 16, dt);
 
     rig.leftShoulder.rotation.set(-0.42 + oGuardLift, 0.22, 0.18);
     rig.leftElbow.rotation.set(-1.35 + (this.oGuarding ? -0.25 : 0), 0, 0);
@@ -1213,8 +1293,8 @@ export class BoxingEngine {
     rig.rightElbow.rotation.set(-1.35 + (this.oGuarding ? -0.25 : 0), 0, 0);
 
     // Subtle footwork leg bounce
-    rig.leftLeg.rotation.x = Math.sin(this.elapsed * 5.6) * 0.05;
-    rig.rightLeg.rotation.x = -Math.sin(this.elapsed * 5.6) * 0.05;
+    rig.leftLeg.rotation.x = Math.sin(this.elapsed * 5.6) * 0.055;
+    rig.rightLeg.rotation.x = -Math.sin(this.elapsed * 5.6) * 0.055;
 
     if (this.oPunch) {
       applyPunchPose(rig, this.oPunch, this.oPunchTimer / this.oPunchDuration);
